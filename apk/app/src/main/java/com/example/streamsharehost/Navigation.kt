@@ -9,8 +9,11 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.example.streamsharehost.ui.HomeScreen
+import com.example.streamsharehost.ui.HostSetupScreen
 import com.example.streamsharehost.ui.SharingScreen
 import com.example.streamsharehost.ui.SettingsScreen
+import com.example.streamsharehost.ui.JoinStreamScreen
+import com.example.streamsharehost.ui.PlayerScreen
 
 @Composable
 fun MainNavigation() {
@@ -23,8 +26,16 @@ fun MainNavigation() {
       entryProvider {
         entry<Home> {
           HomeScreen(
-            onNavigateToSharing = { backStack.add(Sharing) },
+            onNavigateToHostSetup = { backStack.add(HostSetup) },
+            onNavigateToJoinStream = { backStack.add(JoinStream) },
             onNavigateToSettings = { backStack.add(Settings) },
+            modifier = Modifier.safeDrawingPadding().padding(16.dp)
+          )
+        }
+        entry<HostSetup> {
+          HostSetupScreen(
+            onNavigateToSharing = { backStack.add(Sharing) },
+            onNavigateBack = { backStack.removeLastOrNull() },
             modifier = Modifier.safeDrawingPadding().padding(16.dp)
           )
         }
@@ -32,6 +43,21 @@ fun MainNavigation() {
           SharingScreen(
             onNavigateBack = { backStack.removeLastOrNull() },
             modifier = Modifier.safeDrawingPadding().padding(16.dp)
+          )
+        }
+        entry<JoinStream> {
+          JoinStreamScreen(
+            onNavigateToPlayer = { url, title, subtitle -> backStack.add(Player(url, title, subtitle)) },
+            onNavigateBack = { backStack.removeLastOrNull() },
+            modifier = Modifier.safeDrawingPadding().padding(16.dp)
+          )
+        }
+        entry<Player> { playerRoute ->
+          PlayerScreen(
+            streamUrl = playerRoute.streamUrl,
+            title = playerRoute.title,
+            subtitleUrl = playerRoute.subtitleUrl,
+            onNavigateBack = { backStack.removeLastOrNull() }
           )
         }
         entry<Settings> {
@@ -43,4 +69,5 @@ fun MainNavigation() {
       },
   )
 }
+
 

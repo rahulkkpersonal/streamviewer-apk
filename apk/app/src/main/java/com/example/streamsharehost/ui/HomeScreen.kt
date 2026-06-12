@@ -1,106 +1,54 @@
 package com.example.streamsharehost.ui
 
-import android.Manifest
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.example.streamsharehost.StreamShareApplication
-import com.example.streamsharehost.data.StreamInfo
-import com.example.streamsharehost.streaming.StreamService
 import com.example.streamsharehost.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    onNavigateToSharing: () -> Unit,
+    onNavigateToHostSetup: () -> Unit,
+    onNavigateToJoinStream: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val settingsRepo = remember { StreamShareApplication.instance.settingsRepository }
     val deviceName by settingsRepo.deviceName.collectAsState()
-    val isStreaming by StreamService.isRunningState.collectAsState()
-
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var fileName by remember { mutableStateOf("") }
-    var fileSize by remember { mutableStateOf(0L) }
-    var streamTitle by remember { mutableStateOf("") }
-
-    // Automatic redirection if streaming is already active
-    LaunchedEffect(isStreaming) {
-        if (isStreaming) {
-            onNavigateToSharing()
-        }
-    }
-
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            selectedUri = uri
-            val meta = getFileMetadata(context, uri)
-            fileName = meta.first
-            fileSize = meta.second
-            if (streamTitle.isEmpty()) {
-                streamTitle = meta.first.substringBeforeLast(".")
-            }
-        }
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            startSharingService(context, selectedUri, streamTitle, fileSize, deviceName)
-        } else {
-            // Proceed anyway, but background notification won't show
-            startSharingService(context, selectedUri, streamTitle, fileSize, deviceName)
-        }
-    }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        "StreamShare Host",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
+                        "StreamShare",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp,
                         color = TextPrimary
                     )
-                },
-                actions = {
-                    IconButton(onClick = onNavigateToSettings) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = PrimaryNeon
-                        )
-                    }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = DarkBackground
@@ -114,216 +62,146 @@ fun HomeScreen(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Device Name Banner
+            // Subtitle description
+            Text(
+                text = "Instant local Wi-Fi video streaming. Act as a streaming host or discover other active devices.",
+                color = TextSecondary,
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+
+            // Device Name Badge
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp)
+                    .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
+                colors = CardDefaults.cardColors(containerColor = DarkSurface)
             ) {
                 Row(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth(),
+                    modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
-                            .background(Color.Gray, RoundedCornerShape(5.dp))
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Device Name: $deviceName",
-                        color = TextSecondary,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            // Video Picker Area
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp),
-                onClick = { filePicker.launch("video/*") }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.VideoFile,
-                        contentDescription = "Select Video",
-                        tint = if (selectedUri != null) SecondaryTeal else TextSecondary,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    if (selectedUri != null) {
-                        Text(
-                            text = fileName,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            maxLines = 2,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = formatFileSize(fileSize),
-                            color = TextSecondary,
-                            fontSize = 14.sp
-                        )
-                    } else {
-                        Text(
-                            text = "Tap to select a local video file",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 15.sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Supports MP4, MKV, AVI, HEVC up to several GBs",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-
-            // Stream Title Entry
-            if (selectedUri != null) {
-                OutlinedTextField(
-                    value = streamTitle,
-                    onValueChange = { streamTitle = it },
-                    label = { Text("Stream Title") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PrimaryNeon,
-                        unfocusedBorderColor = CardBorder,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedLabelColor = PrimaryNeon,
-                        unfocusedLabelColor = TextSecondary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Start Sharing Button
-            val buttonBrush = if (selectedUri != null) {
-                Brush.horizontalGradient(listOf(PrimaryNeon, SecondaryTeal))
-            } else {
-                Brush.horizontalGradient(listOf(Color.DarkGray, Color.Gray))
-            }
-
-            Button(
-                onClick = {
-                    if (selectedUri != null) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            if (ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                startSharingService(context, selectedUri, streamTitle, fileSize, deviceName)
-                            }
-                        } else {
-                            startSharingService(context, selectedUri, streamTitle, fileSize, deviceName)
-                        }
-                    }
-                },
-                enabled = selectedUri != null,
-                contentPadding = PaddingValues(),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .background(buttonBrush, RoundedCornerShape(12.dp))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Start",
-                        tint = TextPrimary
+                            .size(8.dp)
+                            .background(SecondaryTeal, RoundedCornerShape(4.dp))
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Start Sharing",
+                        text = "Device Name: $deviceName",
                         color = TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // Dashboard Grid Cards
+            DashboardCard(
+                title = "HOST STREAM",
+                description = "Choose a local video file and start broadcasting on your local network.",
+                icon = Icons.Default.Cast,
+                accentColor = PrimaryNeon,
+                onClick = onNavigateToHostSetup
+            )
+
+            DashboardCard(
+                title = "JOIN STREAM",
+                description = "Find and watch live video streams broadcasting on the same Wi-Fi.",
+                icon = Icons.Default.PlayCircle,
+                accentColor = SecondaryTeal,
+                onClick = onNavigateToJoinStream
+            )
+
+            DashboardCard(
+                title = "SETTINGS",
+                description = "Manage device names, diagnostic tools, and Supabase configurations.",
+                icon = Icons.Default.Settings,
+                accentColor = Color.Gray,
+                onClick = onNavigateToSettings
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
 
-private fun startSharingService(
-    context: Context,
-    uri: Uri?,
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DashboardCard(
     title: String,
-    size: Long,
-    deviceName: String
+    description: String,
+    icon: ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit
 ) {
-    if (uri == null) return
-    val intent = Intent(context, StreamService::class.java).apply {
-        action = StreamService.ACTION_START_STREAM
-        putExtra(StreamService.EXTRA_URI, uri)
-        putExtra(StreamService.EXTRA_TITLE, title)
-        putExtra(StreamService.EXTRA_SIZE, size)
-        putExtra(StreamService.EXTRA_DEVICE_NAME, deviceName)
-    }
-    ContextCompat.startForegroundService(context, intent)
-}
+    var isFocused by remember { mutableStateOf(false) }
 
-private fun getFileMetadata(context: Context, uri: Uri): Pair<String, Long> {
-    var name = "Unknown video"
-    var size = 0L
-    try {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex != -1) {
-                    name = it.getString(nameIndex)
-                }
-                val sizeIndex = it.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIndex != -1) {
-                    size = it.getLong(sizeIndex)
-                }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(110.dp)
+            .onFocusChanged { isFocused = it.isFocused }
+            .border(
+                width = if (isFocused) 2.dp else 1.dp,
+                color = if (isFocused) accentColor else CardBorder,
+                shape = RoundedCornerShape(16.dp)
+            ),
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(16.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .background(accentColor.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
+                    .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(16.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = title,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = description,
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    lineHeight = 16.sp
+                )
             }
         }
-    } catch (e: Exception) {
-        // Fallback
     }
-    return Pair(name, size)
-}
-
-fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0) return "0 B"
-    val units = arrayOf("B", "KB", "MB", "GB", "TB")
-    val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
-    return String.format("%.2f %s", bytes / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
 }

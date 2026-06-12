@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.streamsharehost.StreamShareApplication
+import com.example.streamsharehost.data.formatFileSize
 import com.example.streamsharehost.streaming.StreamService
 import com.example.streamsharehost.theme.*
 
@@ -193,7 +194,7 @@ fun SharingScreen(
                         }
                     }
 
-                    Divider(color = CardBorder.copy(alpha = 0.5f), thickness = 1.dp)
+                    HorizontalDivider(color = CardBorder.copy(alpha = 0.5f), thickness = 1.dp)
 
                     // 2. Direct Stream Section
                     Column(
@@ -265,7 +266,7 @@ fun SharingScreen(
                         color = TextPrimary,
                         fontSize = 16.sp
                     )
-                    Divider(color = CardBorder, thickness = 1.dp)
+                    HorizontalDivider(color = CardBorder, thickness = 1.dp)
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()

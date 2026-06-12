@@ -1,0 +1,69 @@
+package com.example.streamsharehost.utils
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+
+object PlayerUtils {
+    /**
+     * Launches an external video player to play the stream URL.
+     * Specially optimized for Android TV where the standard system app chooser/resolver is absent.
+     */
+    fun launchExternalPlayer(context: Context, videoUrl: String, title: String) {
+        val uri = Uri.parse(videoUrl)
+        
+        // List of popular player packages on Android TV & Mobile
+        val playerPackages = listOf(
+            "org.videolan.vlc",              // VLC
+            "com.mxtech.videoplayer.ad",     // MX Player Free
+            "com.mxtech.videoplayer.pro",    // MX Player Pro
+            "org.nova.video",                // Nova Video Player
+            "org.xbmc.kodi",                 // Kodi
+            "com.instantbits.android.cast"   // Web Video Caster
+        )
+        
+        var targetPackage: String? = null
+        val pm = context.packageManager
+        
+        for (pkg in playerPackages) {
+            try {
+                pm.getPackageInfo(pkg, 0)
+                targetPackage = pkg
+                android.util.Log.d("PlayerUtils", "Found installed external player: $pkg")
+                break
+            } catch (_: Exception) {}
+        }
+        
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/*")
+            putExtra("title", title)
+            putExtra("android.intent.extra.TITLE", title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (targetPackage != null) {
+                setPackage(targetPackage)
+            }
+        }
+        
+        try {
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            android.util.Log.e("PlayerUtils", "Failed to launch targeted player: $targetPackage", e)
+            if (targetPackage != null) {
+                // If package launch failed, try implicit intent as fallback
+                try {
+                    intent.setPackage(null)
+                    context.startActivity(intent)
+                    return
+                } catch (e2: Exception) {
+                    android.util.Log.e("PlayerUtils", "Failed to launch implicit intent fallback", e2)
+                }
+            }
+            Toast.makeText(
+                context, 
+                "Please install VLC or MX Player from the Play Store to play this format.", 
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+}

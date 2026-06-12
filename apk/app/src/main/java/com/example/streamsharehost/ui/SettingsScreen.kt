@@ -81,9 +81,9 @@ fun SettingsScreen(
                     while (addresses.hasMoreElements()) {
                         val address = addresses.nextElement()
                         if (address is java.net.Inet4Address) {
-                            val ip = address.hostAddress
+                            val ip = address.hostAddress ?: ""
                             ipList.add("${networkInterface.name}: $ip")
-                            if (!ip.startsWith("127.")) {
+                            if (ip.isNotEmpty() && !ip.startsWith("127.")) {
                                 primaryIp = ip
                             }
                         }
@@ -98,7 +98,8 @@ fun SettingsScreen(
             // DNS Resolve check
             val resolved = try {
                 val address = InetAddress.getByName("one.one.one.one")
-                address.hostAddress.isNotEmpty()
+                val hostIp = address?.hostAddress
+                hostIp != null && hostIp.isNotEmpty()
             } catch (e: Exception) {
                 false
             }

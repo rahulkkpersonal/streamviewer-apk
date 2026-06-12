@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.streamsharehost.MainActivity
@@ -23,8 +24,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.net.NetworkInterface
+import kotlinx.coroutines.runBlocking
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
 
 class StreamService : Service() {
 
@@ -32,6 +38,9 @@ class StreamService : Service() {
     private var supabaseManager: SupabaseManager? = null
     private val serviceJob = Job()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var nsdManager: NsdManager? = null
+    private var registrationListener: NsdManager.RegistrationListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -41,13 +50,19 @@ class StreamService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_STREAM -> {
-                val uri = intent.getParcelableExtra<Uri>(EXTRA_URI)
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_URI, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_URI)
+                }
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "Unnamed Video"
+                val fileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: "video.mp4"
                 val size = intent.getLongExtra(EXTRA_SIZE, 0L)
                 val deviceName = intent.getStringExtra(EXTRA_DEVICE_NAME) ?: "Android Device"
 
                 if (uri != null) {
-                    startStreaming(uri, title, size, deviceName)
+                    startStreaming(uri, title, fileName, size, deviceName)
                 } else {
                     stopSelf()
                 }
@@ -60,16 +75,21 @@ class StreamService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startStreaming(uri: Uri, title: String, size: Long, deviceName: String) {
+    private fun startStreaming(uri: Uri, title: String, fileName: String, size: Long, deviceName: String) {
         val ip = getLocalIpAddress() ?: "127.0.0.1"
-        val port = 3000
-        val url = "http://$ip:$port/video"
+        val port = findAvailablePort()
+        val extension = fileName.substringAfterLast('.', "")
+        val urlExtension = if (extension.isNotEmpty()) ".$extension" else ""
+        val url = "http://$ip:$port/video$urlExtension"
 
-        val info = StreamInfo(uri, title, size, deviceName)
+        val info = StreamInfo(uri, title, fileName, size, deviceName)
         _streamInfoState.value = info
         _localIpState.value = ip
         _serverPortState.value = port
         _serverUrlState.value = url
+
+        // Acquire wake lock to keep the server running
+        acquireWakeLock()
 
         // Initialize and start the local HTTP server
         videoServer = VideoServer(
@@ -79,7 +99,6 @@ class StreamService : Service() {
             onConnectionsChanged = { count ->
                 _viewerCountState.value = count
                 updateNotification(info, count)
-                // Update Supabase viewer count
                 serviceScope.launch {
                     supabaseManager?.updateViewerCount(count)
                 }
@@ -100,11 +119,17 @@ class StreamService : Service() {
 
         // Register stream in Supabase & start heartbeat timer
         registerStreamInSupabase(info, ip, port)
+
+        // Register stream locally using NSD for local network discovery
+        registerNsdService(info.title, info.fileName, port)
     }
 
     private fun stopStreaming() {
-        // De-register stream from Supabase
-        deregisterStreamFromSupabase()
+        // Unregister from NSD first to let clients know we're stopping
+        unregisterNsdService()
+
+        // Deregister from Supabase SYNCHRONOUSLY before cancelling scope
+        deregisterStreamFromSupabaseBlocking()
 
         videoServer?.stop()
         videoServer = null
@@ -115,12 +140,57 @@ class StreamService : Service() {
         _serverUrlState.value = null
         _viewerCountState.value = 0
 
+        releaseWakeLock()
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+    }
+
+    /**
+     * Finds an available port, preferring 3000. Falls back to any available port.
+     */
+    private fun findAvailablePort(): Int {
+        return try {
+            val ss = ServerSocket(DEFAULT_PORT)
+            ss.close()
+            DEFAULT_PORT
+        } catch (e: Exception) {
+            Log.w(TAG, "Port $DEFAULT_PORT unavailable, finding alternative")
+            try {
+                val ss = ServerSocket(0)
+                val port = ss.localPort
+                ss.close()
+                port
+            } catch (e2: Exception) {
+                Log.e(TAG, "Failed to find available port", e2)
+                DEFAULT_PORT
+            }
+        }
+    }
+
+    private fun acquireWakeLock() {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "StreamShare::StreamingWakeLock"
+        ).apply {
+            acquire(4 * 60 * 60 * 1000L) // 4 hour max
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let {
+                if (it.isHeld) it.release()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error releasing wake lock", e)
+        }
+        wakeLock = null
     }
 
     private fun createNotificationChannel() {
@@ -174,19 +244,20 @@ class StreamService : Service() {
             while (interfaces.hasMoreElements()) {
                 val networkInterface = interfaces.nextElement()
                 if (networkInterface.isLoopback || !networkInterface.isUp) continue
+                // Prefer wlan interfaces for Wi-Fi
                 val addresses = networkInterface.inetAddresses
                 while (addresses.hasMoreElements()) {
                     val address = addresses.nextElement()
                     if (address is Inet4Address) {
                         val ip = address.hostAddress
-                        if (!ip.startsWith("127.")) {
+                        if (ip != null && !ip.startsWith("127.")) {
                             return ip
                         }
                     }
                 }
             }
         } catch (ex: Exception) {
-            Log.e("StreamService", "Error detecting IP address", ex)
+            Log.e(TAG, "Error detecting IP address", ex)
         }
         return null
     }
@@ -198,7 +269,7 @@ class StreamService : Service() {
         val key = settingsRepo.getSupabaseKey()
 
         if (url.isBlank() || key.isBlank()) {
-            Log.w("StreamService", "Supabase not configured, skipping registration")
+            Log.w(TAG, "Supabase not configured, skipping registration")
             return
         }
 
@@ -211,24 +282,37 @@ class StreamService : Service() {
                 port = port
             )
             if (streamId != null) {
-                Log.d("StreamService", "Stream registered in Supabase: $streamId")
+                Log.d(TAG, "Stream registered in Supabase: $streamId")
             } else {
-                Log.w("StreamService", "Failed to register stream in Supabase")
+                Log.w(TAG, "Failed to register stream in Supabase")
             }
         }
     }
 
-    private fun deregisterStreamFromSupabase() {
-        serviceScope.launch {
-            try {
-                supabaseManager?.deregisterStream()
-                Log.d("StreamService", "Stream deregistered from Supabase")
-            } catch (e: Exception) {
-                Log.e("StreamService", "Error deregistering from Supabase", e)
-            } finally {
-                supabaseManager?.shutdown()
-                supabaseManager = null
+    /**
+     * Deregisters stream from Supabase using runBlocking with timeout
+     * to ensure it completes before the service scope is cancelled.
+     * This fixes the race condition where serviceJob.cancel() kills the
+     * deregistration coroutine, leaving ghost streams in Supabase.
+     */
+    private fun deregisterStreamFromSupabaseBlocking() {
+        val manager = supabaseManager ?: return
+        try {
+            runBlocking {
+                withTimeoutOrNull(3000L) {
+                    try {
+                        manager.deregisterStream()
+                        Log.d(TAG, "Stream deregistered from Supabase")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error deregistering from Supabase", e)
+                    }
+                }
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in blocking deregistration", e)
+        } finally {
+            manager.shutdown()
+            supabaseManager = null
         }
     }
 
@@ -240,16 +324,77 @@ class StreamService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun registerNsdService(title: String, fileName: String, port: Int) {
+        try {
+            nsdManager = (getSystemService(Context.NSD_SERVICE) as NsdManager).apply {
+                // Sanitize the service name to comply with mDNS specs
+                val sanitizedTitle = title.replace(Regex("[^a-zA-Z0-9]"), "_")
+                val serviceNameString = "StreamShare_$sanitizedTitle"
+
+                val serviceInfo = NsdServiceInfo().apply {
+                    serviceName = serviceNameString
+                    serviceType = "_streamshare._tcp"
+                    setPort(port)
+                    // Set TXT records for details
+                    setAttribute("title", title)
+                    setAttribute("device_name", StreamShareApplication.instance.settingsRepository.getDeviceName())
+                    setAttribute("file_name", fileName)
+                }
+
+                registrationListener = object : NsdManager.RegistrationListener {
+                    override fun onServiceRegistered(registeredInfo: NsdServiceInfo) {
+                        Log.i(TAG, "NSD Service registered successfully: ${registeredInfo.serviceName}")
+                    }
+
+                    override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        Log.e(TAG, "NSD Service registration failed: $errorCode")
+                    }
+
+                    override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                        Log.i(TAG, "NSD Service unregistered successfully: ${serviceInfo.serviceName}")
+                    }
+
+                    override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                        Log.e(TAG, "NSD Service unregistration failed: $errorCode")
+                    }
+                }
+
+                registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, registrationListener)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize and register NSD service", e)
+        }
+    }
+
+    private fun unregisterNsdService() {
+        try {
+            nsdManager?.let { manager ->
+                registrationListener?.let { listener ->
+                    manager.unregisterService(listener)
+                    Log.d(TAG, "Unregistering NSD service...")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error unregistering NSD service", e)
+        } finally {
+            nsdManager = null
+            registrationListener = null
+        }
+    }
+
     companion object {
+        private const val TAG = "StreamService"
         const val ACTION_START_STREAM = "com.example.streamsharehost.START_STREAM"
         const val ACTION_STOP_STREAM = "com.example.streamsharehost.STOP_STREAM"
         const val EXTRA_URI = "extra_uri"
         const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_FILE_NAME = "extra_file_name"
         const val EXTRA_SIZE = "extra_size"
         const val EXTRA_DEVICE_NAME = "extra_device_name"
 
         private const val CHANNEL_ID = "stream_service_channel"
         private const val NOTIFICATION_ID = 101
+        private const val DEFAULT_PORT = 3000
 
         private val _isRunningState = MutableStateFlow(false)
         val isRunningState = _isRunningState.asStateFlow()
@@ -260,7 +405,7 @@ class StreamService : Service() {
         private val _localIpState = MutableStateFlow<String?>(null)
         val localIpState = _localIpState.asStateFlow()
 
-        private val _serverPortState = MutableStateFlow(3000)
+        private val _serverPortState = MutableStateFlow(DEFAULT_PORT)
         val serverPortState = _serverPortState.asStateFlow()
 
         private val _serverUrlState = MutableStateFlow<String?>(null)

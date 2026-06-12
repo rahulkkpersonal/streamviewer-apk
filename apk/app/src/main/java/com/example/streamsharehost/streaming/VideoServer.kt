@@ -10,6 +10,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.Executors
 
 class VideoServer(
@@ -22,6 +23,7 @@ class VideoServer(
     private val threadPool = Executors.newCachedThreadPool()
     @Volatile private var isRunning = false
     private var activeConnections = 0
+    private val connectionLock = Any()
 
     fun start() {
         if (isRunning) return
@@ -36,13 +38,16 @@ class VideoServer(
                             handleClient(socket)
                         }
                     } catch (e: Exception) {
-                        // socket closed or other error
+                        if (isRunning) {
+                            Log.w(TAG, "Error accepting connection", e)
+                        }
                     }
                 }
             }
-            Log.d("VideoServer", "Server started successfully on port $port")
+            Log.d(TAG, "Server started successfully on port $port")
         } catch (e: Exception) {
-            Log.e("VideoServer", "Error starting server on port $port", e)
+            Log.e(TAG, "Error starting server on port $port", e)
+            isRunning = false
         }
     }
 
@@ -51,55 +56,77 @@ class VideoServer(
         try {
             serverSocket?.close()
         } catch (e: Exception) {
-            Log.e("VideoServer", "Error closing server socket", e)
+            Log.e(TAG, "Error closing server socket", e)
         }
         serverSocket = null
         threadPool.shutdownNow()
-        Log.d("VideoServer", "Server stopped")
+        Log.d(TAG, "Server stopped")
     }
 
     private fun handleClient(socket: Socket) {
-        synchronized(this) {
+        synchronized(connectionLock) {
             activeConnections++
             onConnectionsChanged(activeConnections)
         }
         try {
             socket.use { s ->
-                s.soTimeout = 15000 // 15 seconds read timeout
+                s.soTimeout = 15000
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                val out = BufferedOutputStream(s.getOutputStream())
+                val out = BufferedOutputStream(s.getOutputStream(), WRITE_BUFFER_SIZE)
 
                 // Read request line
-                val requestLine = reader.readLine() ?: return
+                val requestLine = reader.readLine()
+                if (requestLine == null || requestLine.isBlank()) {
+                    sendBadRequest(out)
+                    return
+                }
                 val parts = requestLine.split(" ")
-                if (parts.size < 2) return
-                val method = parts[0]
-                val path = parts[1]
+                if (parts.size < 2) {
+                    sendBadRequest(out)
+                    return
+                }
+                val method = parts[0].uppercase()
+                val fullPath = parts[1]
+                val path = if (fullPath.contains('?')) fullPath.substringBefore('?') else fullPath
 
-                // Read headers to find Range header
+                // Read all headers
                 var rangeHeader: String? = null
-                var line: String?
                 while (true) {
-                    line = reader.readLine()
+                    val line = reader.readLine()
                     if (line == null || line.isEmpty()) break
                     if (line.startsWith("Range:", ignoreCase = true)) {
                         rangeHeader = line.substring(6).trim()
                     }
                 }
 
-                if (method.equals("GET", ignoreCase = true)) {
-                    when {
-                        path == "/ping" -> handlePing(out)
-                        path == "/info" -> handleInfo(out)
-                        path.startsWith("/video") -> handleVideo(out, rangeHeader)
-                        else -> handleNotFound(out)
+                when (method) {
+                    "GET" -> {
+                        when {
+                            path == "/ping" -> handlePing(out)
+                            path == "/info" -> handleInfo(out)
+                            path.startsWith("/video") -> handleVideo(out, rangeHeader)
+                            else -> handleNotFound(out)
+                        }
                     }
-                } else {
-                    handleMethodNotAllowed(out)
+                    "HEAD" -> {
+                        when {
+                            path == "/ping" -> handlePingHead(out)
+                            path == "/info" -> handleInfoHead(out)
+                            path.startsWith("/video") -> handleVideoHead(out)
+                            else -> handleNotFound(out)
+                        }
+                    }
+                    "OPTIONS" -> handleOptions(out)
+                    else -> handleMethodNotAllowed(out)
                 }
             }
+        } catch (e: SocketException) {
+            // Client disconnected, normal for streaming
+            Log.d(TAG, "Client disconnected: ${e.message}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error handling client", e)
         } finally {
-            synchronized(this) {
+            synchronized(connectionLock) {
                 if (activeConnections > 0) {
                     activeConnections--
                 }
@@ -109,33 +136,57 @@ class VideoServer(
     }
 
     private fun handlePing(out: OutputStream) {
-        val json = "{\"status\": \"online\"}"
-        val response = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: application/json\r\n" +
-                "Content-Length: ${json.length}\r\n" +
-                "Connection: close\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "\r\n" +
-                json
-        out.write(response.toByteArray(Charsets.UTF_8))
-        out.flush()
+        val json = """{"status": "online"}"""
+        sendJsonResponse(out, 200, "OK", json)
+    }
+
+    private fun handlePingHead(out: OutputStream) {
+        val json = """{"status": "online"}"""
+        sendHeadResponse(out, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8).size.toLong())
     }
 
     private fun handleInfo(out: OutputStream) {
         val info = getStreamInfo()
         val json = if (info != null) {
-            "{\"title\":\"${info.title.escapeJson()}\",\"size\":${info.size},\"device_name\":\"${info.deviceName.escapeJson()}\"}"
+            """{"title":"${info.title.escapeJson()}","size":${info.size},"device_name":"${info.deviceName.escapeJson()}"}"""
         } else {
-            "{\"status\":\"no_active_stream\"}"
+            """{"status":"no_active_stream"}"""
         }
-        val response = "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: application/json\r\n" +
-                "Content-Length: ${json.length}\r\n" +
+        sendJsonResponse(out, 200, "OK", json)
+    }
+
+    private fun handleInfoHead(out: OutputStream) {
+        val info = getStreamInfo()
+        val json = if (info != null) {
+            """{"title":"${info.title.escapeJson()}","size":${info.size},"device_name":"${info.deviceName.escapeJson()}"}"""
+        } else {
+            """{"status":"no_active_stream"}"""
+        }
+        sendHeadResponse(out, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8).size.toLong())
+    }
+
+    /**
+     * HEAD handler for /video — ExoPlayer sends this first to check Accept-Ranges and Content-Length.
+     * Without this, ExoPlayer gets 405 and falls back to non-seekable streaming or fails.
+     */
+    private fun handleVideoHead(out: OutputStream) {
+        val info = getStreamInfo()
+        if (info == null) {
+            handleNotFound(out)
+            return
+        }
+        val mimeType = getMimeType(info.fileName, info.uri)
+        val header = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: $mimeType\r\n" +
+                "Content-Length: ${info.size}\r\n" +
+                "Accept-Ranges: bytes\r\n" +
+                "Cache-Control: no-cache, no-store\r\n" +
                 "Connection: close\r\n" +
                 "Access-Control-Allow-Origin: *\r\n" +
-                "\r\n" +
-                json
-        out.write(response.toByteArray(Charsets.UTF_8))
+                "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                "Access-Control-Allow-Headers: Range\r\n" +
+                "\r\n"
+        out.write(header.toByteArray(Charsets.UTF_8))
         out.flush()
     }
 
@@ -147,7 +198,12 @@ class VideoServer(
         }
 
         val fileLength = info.size
-        val mimeType = context.contentResolver.getType(info.uri) ?: "video/mp4"
+        if (fileLength <= 0) {
+            handleNotFound(out)
+            return
+        }
+
+        val mimeType = getMimeType(info.fileName, info.uri)
         var rangeStart = 0L
         var rangeEnd = fileLength - 1
         var isRangeRequest = false
@@ -164,27 +220,42 @@ class VideoServer(
                 }
                 if (endStr.isNotEmpty()) {
                     rangeEnd = endStr.toLongOrNull() ?: (fileLength - 1)
+                } else if (startStr.isNotEmpty()) {
+                    // Open-ended range: "bytes=12345-"
+                    // Serve the rest of the file
+                    rangeEnd = fileLength - 1
                 }
             }
         }
 
-        if (rangeEnd >= fileLength) {
-            rangeEnd = fileLength - 1
-        }
+        // Validate range bounds
+        if (rangeStart < 0) rangeStart = 0
+        if (rangeEnd >= fileLength) rangeEnd = fileLength - 1
         if (rangeStart > rangeEnd) {
-            rangeStart = rangeEnd
+            // Send 416 Range Not Satisfiable
+            val header = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
+                    "Content-Range: bytes */$fileLength\r\n" +
+                    "Connection: close\r\n" +
+                    "\r\n"
+            out.write(header.toByteArray(Charsets.UTF_8))
+            out.flush()
+            return
         }
 
         try {
+            val chunkLength = rangeEnd - rangeStart + 1
+
             if (isRangeRequest) {
-                val chunkLength = rangeEnd - rangeStart + 1
                 val header = "HTTP/1.1 206 Partial Content\r\n" +
                         "Content-Type: $mimeType\r\n" +
                         "Content-Length: $chunkLength\r\n" +
                         "Content-Range: bytes $rangeStart-$rangeEnd/$fileLength\r\n" +
                         "Accept-Ranges: bytes\r\n" +
-                        "Connection: keep-alive\r\n" +
+                        "Cache-Control: no-cache, no-store\r\n" +
+                        "Connection: close\r\n" +
                         "Access-Control-Allow-Origin: *\r\n" +
+                        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                        "Access-Control-Allow-Headers: Range\r\n" +
                         "\r\n"
                 out.write(header.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -194,15 +265,20 @@ class VideoServer(
                         "Content-Type: $mimeType\r\n" +
                         "Content-Length: $fileLength\r\n" +
                         "Accept-Ranges: bytes\r\n" +
-                        "Connection: keep-alive\r\n" +
+                        "Cache-Control: no-cache, no-store\r\n" +
+                        "Connection: close\r\n" +
                         "Access-Control-Allow-Origin: *\r\n" +
+                        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                        "Access-Control-Allow-Headers: Range\r\n" +
                         "\r\n"
                 out.write(header.toByteArray(Charsets.UTF_8))
                 out.flush()
                 serveFileRange(info.uri, 0L, fileLength, out)
             }
+        } catch (e: SocketException) {
+            Log.d(TAG, "Client closed connection during video transfer: ${e.message}")
         } catch (e: Exception) {
-            Log.e("VideoServer", "Error sending video range: start=$rangeStart, end=$rangeEnd", e)
+            Log.e(TAG, "Error sending video range: start=$rangeStart, end=$rangeEnd", e)
         }
     }
 
@@ -213,7 +289,7 @@ class VideoServer(
             fis.use {
                 val channel = fis.channel
                 channel.position(start)
-                val buffer = ByteArray(64 * 1024) // 64KB chunk size for smooth streaming
+                val buffer = ByteArray(READ_BUFFER_SIZE) // 256KB for smooth streaming
                 var bytesToWrite = length
                 while (bytesToWrite > 0) {
                     val toRead = minOf(buffer.size.toLong(), bytesToWrite).toInt()
@@ -224,6 +300,60 @@ class VideoServer(
                 }
                 out.flush()
             }
+        }
+    }
+
+    private fun handleOptions(out: OutputStream) {
+        val header = "HTTP/1.1 204 No Content\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                "Access-Control-Allow-Headers: Range\r\n" +
+                "Access-Control-Max-Age: 86400\r\n" +
+                "Connection: close\r\n" +
+                "\r\n"
+        out.write(header.toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+
+    private fun sendJsonResponse(out: OutputStream, code: Int, status: String, json: String) {
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        val response = "HTTP/1.1 $code $status\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Connection: close\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "\r\n"
+        out.write(response.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun sendHeadResponse(out: OutputStream, code: Int, status: String, contentType: String, contentLength: Long) {
+        val response = "HTTP/1.1 $code $status\r\n" +
+                "Content-Type: $contentType\r\n" +
+                "Content-Length: $contentLength\r\n" +
+                "Connection: close\r\n" +
+                "Cache-Control: no-cache\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "\r\n"
+        out.write(response.toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+
+    private fun sendBadRequest(out: OutputStream) {
+        val body = "Bad Request"
+        val response = "HTTP/1.1 400 Bad Request\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "Content-Length: ${body.length}\r\n" +
+                "Connection: close\r\n" +
+                "\r\n" +
+                body
+        try {
+            out.write(response.toByteArray(Charsets.UTF_8))
+            out.flush()
+        } catch (_: Exception) {
+            // Client may have already disconnected
         }
     }
 
@@ -244,6 +374,7 @@ class VideoServer(
         val response = "HTTP/1.1 405 Method Not Allowed\r\n" +
                 "Content-Type: text/plain\r\n" +
                 "Content-Length: ${body.length}\r\n" +
+                "Allow: GET, HEAD, OPTIONS\r\n" +
                 "Connection: close\r\n" +
                 "\r\n" +
                 body
@@ -257,5 +388,28 @@ class VideoServer(
             .replace("\n", "\\n")
             .replace("\r", "\\r")
             .replace("\t", "\\t")
+    }
+
+    private fun getMimeType(fileName: String, uri: Uri): String {
+        val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.US)
+        return when (extension) {
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "m4v" -> "video/x-m4v"
+            "3gp" -> "video/3gpp"
+            "ts" -> "video/mp2t"
+            "flv" -> "video/x-flv"
+            else -> context.contentResolver.getType(uri) ?: "video/mp4"
+        }
+    }
+
+    companion object {
+        private const val TAG = "VideoServer"
+        private const val READ_BUFFER_SIZE = 256 * 1024  // 256KB read chunks
+        private const val WRITE_BUFFER_SIZE = 128 * 1024 // 128KB write buffer
+        private const val RANGE_CHUNK_SIZE = 64 * 1024 * 1024L // 64MB default chunk for open-ended ranges (optimized for 4K)
     }
 }
