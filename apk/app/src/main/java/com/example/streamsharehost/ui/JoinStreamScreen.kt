@@ -44,7 +44,6 @@ import android.net.nsd.NsdServiceInfo
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JoinStreamScreen(
-    onNavigateToPlayer: (String, String, String?) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -420,6 +419,18 @@ fun JoinStreamScreen(
 
     // Detail / Joining configuration dialog
     selectedStreamForDialog?.let { stream ->
+        val extension = stream.stream_url.substringAfterLast('.', "")
+        val cleanExtension = if (extension.isNotEmpty() && extension.all { it.isLetterOrDigit() } && extension.length <= 4) {
+            ".$extension"
+        } else if (stream.stream_url.contains("/video.mkv")) {
+            ".mkv"
+        } else if (stream.stream_url.contains("/video.mp4")) {
+            ".mp4"
+        } else {
+            ""
+        }
+        val videoUrl = "http://${stream.local_ip}:${stream.port}/video$cleanExtension"
+
         AlertDialog(
             onDismissRequest = { selectedStreamForDialog = null },
             title = {
@@ -437,6 +448,39 @@ fun JoinStreamScreen(
                     Text(text = "Title: ${stream.title}", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                     Text(text = "Source Device: ${stream.device_name}", color = TextSecondary, fontSize = 14.sp)
                     Text(text = "Local Endpoint: ${stream.local_ip}:${stream.port}", color = SecondaryTeal, fontSize = 14.sp)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(DarkSurface, RoundedCornerShape(8.dp))
+                            .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(text = "Stream Link:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = videoUrl,
+                            color = SecondaryTeal,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                val clip = android.content.ClipData.newPlainText("Stream Link", videoUrl)
+                                clipboard.setPrimaryClip(clip)
+                                Toast.makeText(context, "Stream link copied!", Toast.LENGTH_SHORT).show()
+                            },
+                            border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.height(32.dp).align(Alignment.End)
+                        ) {
+                            Text("Copy Link", fontSize = 11.sp)
+                        }
+                    }
 
                     HorizontalDivider(color = CardBorder, thickness = 1.dp)
 
@@ -492,56 +536,17 @@ fun JoinStreamScreen(
                 }
             },
             confirmButton = {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Button(
+                    onClick = {
+                        PlayerUtils.launchExternalPlayer(context, videoUrl, stream.title, subtitleUri?.toString())
+                        selectedStreamForDialog = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
                 ) {
-                    // Watch in App (ExoPlayer)
-                    Button(
-                        onClick = {
-                            val extension = stream.stream_url.substringAfterLast('.', "")
-                            val cleanExtension = if (extension.isNotEmpty() && extension.all { it.isLetterOrDigit() } && extension.length <= 4) {
-                                ".$extension"
-                            } else if (stream.stream_url.contains("/video.mkv")) {
-                                ".mkv"
-                            } else if (stream.stream_url.contains("/video.mp4")) {
-                                ".mp4"
-                            } else {
-                                ""
-                            }
-                            val videoUrl = "http://${stream.local_ip}:${stream.port}/video$cleanExtension"
-                            onNavigateToPlayer(videoUrl, stream.title, subtitleUri?.toString())
-                            selectedStreamForDialog = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.PlayCircle, contentDescription = "Play", modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Watch", fontSize = 13.sp)
-                        }
-                    }
-
-                    // Open in External Player (VLC / MX Player)
-                    Button(
-                        onClick = {
-                            val extension = stream.stream_url.substringAfterLast('.', "")
-                            val cleanExtension = if (extension.isNotEmpty() && extension.all { it.isLetterOrDigit() } && extension.length <= 4) {
-                                ".$extension"
-                            } else if (stream.stream_url.contains("/video.mkv")) {
-                                ".mkv"
-                            } else if (stream.stream_url.contains("/video.mp4")) {
-                                ".mp4"
-                            } else {
-                                ""
-                            }
-                            val videoUrl = "http://${stream.local_ip}:${stream.port}/video$cleanExtension"
-                            PlayerUtils.launchExternalPlayer(context, videoUrl, stream.title)
-                            selectedStreamForDialog = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = SecondaryTeal)
-                    ) {
-                        Text("External", fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.PlayCircle, contentDescription = "Play", modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Play in VLC", fontSize = 13.sp)
                     }
                 }
             },

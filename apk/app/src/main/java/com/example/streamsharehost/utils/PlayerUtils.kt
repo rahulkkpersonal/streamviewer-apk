@@ -10,7 +10,7 @@ object PlayerUtils {
      * Launches an external video player to play the stream URL.
      * Specially optimized for Android TV where the standard system app chooser/resolver is absent.
      */
-    fun launchExternalPlayer(context: Context, videoUrl: String, title: String) {
+    fun launchExternalPlayer(context: Context, videoUrl: String, title: String, subtitleUrl: String? = null) {
         val uri = Uri.parse(videoUrl)
         
         // List of popular player packages on Android TV & Mobile
@@ -39,6 +39,21 @@ object PlayerUtils {
             setDataAndType(uri, "video/*")
             putExtra("title", title)
             putExtra("android.intent.extra.TITLE", title)
+            
+            if (!subtitleUrl.isNullOrEmpty()) {
+                val subUri = Uri.parse(subtitleUrl)
+                // For VLC
+                putExtra("subtitles_location", subUri.toString())
+                // Grant permission to read the subtitle URI if it's a content URI
+                if (subUri.scheme == "content") {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                // For MX Player
+                val subsUris = arrayOf(subUri)
+                putExtra("subs", subsUris)
+                putExtra("subs.enable", subsUris)
+            }
+            
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (targetPackage != null) {
                 setPackage(targetPackage)

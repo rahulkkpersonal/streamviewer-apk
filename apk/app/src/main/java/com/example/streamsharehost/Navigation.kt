@@ -13,7 +13,6 @@ import com.example.streamsharehost.ui.HostSetupScreen
 import com.example.streamsharehost.ui.SharingScreen
 import com.example.streamsharehost.ui.SettingsScreen
 import com.example.streamsharehost.ui.JoinStreamScreen
-import com.example.streamsharehost.ui.PlayerScreen
 
 @Composable
 fun MainNavigation() {
@@ -47,17 +46,8 @@ fun MainNavigation() {
         }
         entry<JoinStream> {
           JoinStreamScreen(
-            onNavigateToPlayer = { url, title, subtitle -> backStack.add(Player(url, title, subtitle)) },
             onNavigateBack = { backStack.removeLastOrNull() },
             modifier = Modifier.safeDrawingPadding().padding(16.dp)
-          )
-        }
-        entry<Player> { playerRoute ->
-          PlayerScreen(
-            streamUrl = playerRoute.streamUrl,
-            title = playerRoute.title,
-            subtitleUrl = playerRoute.subtitleUrl,
-            onNavigateBack = { backStack.removeLastOrNull() }
           )
         }
         entry<Settings> {

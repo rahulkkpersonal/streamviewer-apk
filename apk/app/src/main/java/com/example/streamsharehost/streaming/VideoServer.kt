@@ -71,6 +71,13 @@ class VideoServer(
         try {
             socket.use { s ->
                 s.soTimeout = 15000
+                try {
+                    s.sendBufferSize = 1024 * 1024     // 1MB kernel send buffer for high-throughput 4K streaming
+                    s.receiveBufferSize = 256 * 1024   // 256KB receive buffer for requests
+                    s.tcpNoDelay = true                // Disable Nagle's algorithm to prevent micro-stutters
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to optimize socket buffers", e)
+                }
                 val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
                 val out = BufferedOutputStream(s.getOutputStream(), WRITE_BUFFER_SIZE)
 
@@ -87,7 +94,15 @@ class VideoServer(
                 }
                 val method = parts[0].uppercase()
                 val fullPath = parts[1]
-                val path = if (fullPath.contains('?')) fullPath.substringBefore('?') else fullPath
+                var path = if (fullPath.contains('?')) fullPath.substringBefore('?') else fullPath
+                if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) {
+                    val withoutProto = path.substringAfter("://")
+                    path = if (withoutProto.contains('/')) {
+                        "/" + withoutProto.substringAfter('/')
+                    } else {
+                        "/"
+                    }
+                }
 
                 // Read all headers
                 var rangeHeader: String? = null
@@ -402,7 +417,18 @@ class VideoServer(
             "3gp" -> "video/3gpp"
             "ts" -> "video/mp2t"
             "flv" -> "video/x-flv"
-            else -> context.contentResolver.getType(uri) ?: "video/mp4"
+            "wmv" -> "video/x-ms-wmv"
+            "asf" -> "video/x-ms-asf"
+            "mpeg", "mpg" -> "video/mpeg"
+            "ogv", "ogg" -> "video/ogg"
+            else -> {
+                try {
+                    context.contentResolver.getType(uri) ?: "video/mp4"
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to resolve MIME type for URI: $uri", e)
+                    "video/mp4"
+                }
+            }
         }
     }
 
