@@ -55,6 +55,9 @@ fun HomeScreen(
                 )
             )
         },
+        bottomBar = {
+            AdBanner()
+        },
         containerColor = DarkBackground,
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->

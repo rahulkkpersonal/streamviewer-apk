@@ -169,7 +169,6 @@ fun JoinStreamScreen(
 
     var streamsList by remember { mutableStateOf<List<SupabaseManager.StreamPayload>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
     
     // For joining details dialog
     var selectedStreamForDialog by remember { mutableStateOf<SupabaseManager.StreamPayload?>(null) }
@@ -213,15 +212,8 @@ fun JoinStreamScreen(
         }
     }
 
-    val filteredCloudStreams = streamsList.filter {
-        it.title.contains(searchQuery, ignoreCase = true) ||
-        it.device_name.contains(searchQuery, ignoreCase = true)
-    }
-
-    val filteredLocalStreams = localStreams.filter {
-        it.title.contains(searchQuery, ignoreCase = true) ||
-        it.device_name.contains(searchQuery, ignoreCase = true)
-    }
+    val filteredCloudStreams = streamsList
+    val filteredLocalStreams = localStreams
 
     Scaffold(
         topBar = {
@@ -256,6 +248,9 @@ fun JoinStreamScreen(
                     containerColor = DarkBackground
                 )
             )
+        },
+        bottomBar = {
+            AdBanner()
         },
         containerColor = DarkBackground,
         modifier = modifier.fillMaxSize()
@@ -295,29 +290,6 @@ fun JoinStreamScreen(
                 }
             }
 
-            // Search Bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search by title or device...") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = TextSecondary
-                    )
-                },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = PrimaryNeon,
-                    unfocusedBorderColor = CardBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedLabelColor = PrimaryNeon,
-                    unfocusedLabelColor = TextSecondary
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
 
             // Content Area
             if (filteredLocalStreams.isEmpty() && filteredCloudStreams.isEmpty()) {

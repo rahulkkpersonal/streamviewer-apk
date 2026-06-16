@@ -102,6 +102,9 @@ fun HostSetupScreen(
                 )
             )
         },
+        bottomBar = {
+            AdBanner()
+        },
         containerColor = DarkBackground,
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->
