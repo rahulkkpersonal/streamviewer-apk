@@ -6,10 +6,30 @@ import android.net.Uri
 import android.widget.Toast
 
 object PlayerUtils {
-    /**
-     * Launches an external video player to play the stream URL.
-     * Specially optimized for Android TV where the standard system app chooser/resolver is absent.
-     */
+
+    private const val VLC_PACKAGE = "org.videolan.vlc"
+
+    fun isVlcInstalled(context: Context): Boolean {
+        return try {
+            context.packageManager.getPackageInfo(VLC_PACKAGE, 0)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openVlcInstallPage(context: Context) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$VLC_PACKAGE"))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$VLC_PACKAGE"))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
     fun launchExternalPlayer(context: Context, videoUrl: String, title: String, subtitleUrl: String? = null) {
         val uri = Uri.parse(videoUrl)
         

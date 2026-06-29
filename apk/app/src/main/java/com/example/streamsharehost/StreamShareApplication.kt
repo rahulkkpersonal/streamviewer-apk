@@ -2,7 +2,6 @@ package com.example.streamsharehost
 
 import android.app.Application
 import com.example.streamsharehost.data.SettingsRepository
-import com.google.android.gms.ads.MobileAds
 
 class StreamShareApplication : Application() {
     lateinit var settingsRepository: SettingsRepository
@@ -12,8 +11,6 @@ class StreamShareApplication : Application() {
         super.onCreate()
         settingsRepository = SettingsRepository(this)
         instance = this
-        // Initialize Google Mobile Ads SDK
-        MobileAds.initialize(this) {}
     }
 
     companion object {

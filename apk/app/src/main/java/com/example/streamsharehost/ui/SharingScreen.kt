@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,8 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.streamsharehost.StreamShareApplication
 import com.example.streamsharehost.data.formatFileSize
+import com.example.streamsharehost.data.formatUptime
 import com.example.streamsharehost.streaming.StreamService
 import com.example.streamsharehost.theme.*
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,10 +49,20 @@ fun SharingScreen(
     val settingsRepo = remember { StreamShareApplication.instance.settingsRepository }
     val viewerWebsiteUrl by settingsRepo.viewerWebsiteUrl.collectAsState()
 
-    // Automatically navigate back to Home if the stream is stopped
+    // Auto-navigate back when streaming stops
     LaunchedEffect(isStreaming) {
         if (!isStreaming) {
             onNavigateBack()
+        }
+    }
+
+    // Live uptime ticker - updates every second for the display
+    var currentUptime by remember { mutableStateOf("00:00") }
+    LaunchedEffect(streamInfo?.startedAt) {
+        val startedAt = streamInfo?.startedAt ?: return@LaunchedEffect
+        while (true) {
+            currentUptime = formatUptime(startedAt)
+            delay(1000L)
         }
     }
 
@@ -78,13 +91,30 @@ fun SharingScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = {
-                        // Stop streaming when going back
                         stopSharingService(context)
                     }) {
                         Icon(
                             imageVector = Icons.Default.ArrowBack,
                             contentDescription = "Go Back",
                             tint = TextPrimary
+                        )
+                    }
+                },
+                actions = {
+                    // Share button
+                    IconButton(onClick = {
+                        val shareUrl = serverUrl ?: return@IconButton
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "Watch my stream: $shareUrl\nOr visit: $viewerWebsiteUrl")
+                            putExtra(Intent.EXTRA_SUBJECT, streamInfo?.title ?: "StreamShare Live Stream")
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share stream via"))
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share",
+                            tint = PrimaryNeon
                         )
                     }
                 },
@@ -101,10 +131,10 @@ fun SharingScreen(
                 .padding(innerPadding)
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Status Indicator Badge
             Box(
@@ -135,40 +165,87 @@ fun SharingScreen(
                 }
             }
 
-            // Big URLs Card
+            // Uptime + Viewers Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("UPTIME", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(
+                            text = currentUptime,
+                            color = AccentEmerald,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp
+                        )
+                    }
+                }
+                Card(
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("VIEWERS", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(
+                            text = "$viewerCount",
+                            color = SecondaryTeal,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp
+                        )
+                    }
+                }
+            }
+
+            // URLs Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CardBorder, RoundedCornerShape(20.dp)),
+                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // 1. Viewer Website Section
+                    // Viewer Website Section
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Visit this site u can get the streaming link",
+                            text = "Share this link for viewers to join",
                             color = TextSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = viewerWebsiteUrl.ifEmpty { "https://streamviewer-psi.vercel.app/" },
                             color = PrimaryNeon,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = {
                                 val url = viewerWebsiteUrl.ifEmpty { "https://streamviewer-psi.vercel.app/" }
@@ -180,14 +257,10 @@ fun SharingScreen(
                             border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.height(32.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy Website",
-                                    modifier = Modifier.size(14.dp)
-                                )
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Copy Website Link", fontSize = 12.sp)
                             }
@@ -196,7 +269,7 @@ fun SharingScreen(
 
                     HorizontalDivider(color = CardBorder.copy(alpha = 0.5f), thickness = 1.dp)
 
-                    // 2. Direct Stream Section
+                    // Direct Stream Section
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth()
@@ -204,49 +277,68 @@ fun SharingScreen(
                         Text(
                             text = "Direct Stream URL",
                             color = TextSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = serverUrl ?: "Detecting...",
                             color = SecondaryTeal,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                serverUrl?.let { url ->
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Stream URL", url)
-                                    clipboard.setPrimaryClip(clip)
-                                    Toast.makeText(context, "Stream URL copied!", Toast.LENGTH_SHORT).show()
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    serverUrl?.let { url ->
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        val clip = ClipData.newPlainText("Stream URL", url)
+                                        clipboard.setPrimaryClip(clip)
+                                        Toast.makeText(context, "Stream URL copied!", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                enabled = serverUrl != null,
+                                border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Copy Link", fontSize = 12.sp)
                                 }
-                            },
-                            enabled = serverUrl != null,
-                            border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "Copy Stream",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Copy Stream Link", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val shareUrl = serverUrl ?: return@OutlinedButton
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareUrl)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share stream URL"))
+                                },
+                                enabled = serverUrl != null,
+                                border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share", fontSize = 12.sp)
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Info Card
+            // File Details Card
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -258,52 +350,20 @@ fun SharingScreen(
                     modifier = Modifier
                         .padding(16.dp)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = "File Details",
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        fontSize = 16.sp
+                        fontSize = 15.sp
                     )
                     HorizontalDivider(color = CardBorder, thickness = 1.dp)
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Name", color = TextSecondary, fontSize = 14.sp)
-                        Text(
-                            streamInfo?.title ?: "Unknown",
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.widthIn(max = 200.dp)
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Size", color = TextSecondary, fontSize = 14.sp)
-                        Text(
-                            formatFileSize(streamInfo?.size ?: 0L),
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Active Connections", color = TextSecondary, fontSize = 14.sp)
-                        Text(
-                            "$viewerCount devices",
-                            color = SecondaryTeal,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    DetailRow("Name", streamInfo?.title ?: "Unknown")
+                    DetailRow("Size", formatFileSize(streamInfo?.size ?: 0L))
+                    DetailRow("Active Connections", "$viewerCount devices", valueColor = SecondaryTeal)
+                    if (streamInfo?.deviceName != null) {
+                        DetailRow("Hosted By", streamInfo!!.deviceName)
                     }
                 }
             }
@@ -317,7 +377,7 @@ fun SharingScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(52.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -338,8 +398,26 @@ fun SharingScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
         }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String, valueColor: Color = TextPrimary) {
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(label, color = TextSecondary, fontSize = 14.sp)
+        Text(
+            value,
+            color = valueColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.widthIn(max = 220.dp)
+        )
     }
 }
 

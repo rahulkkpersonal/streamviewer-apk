@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -102,9 +103,6 @@ fun HostSetupScreen(
                 )
             )
         },
-        bottomBar = {
-            AdBanner()
-        },
         containerColor = DarkBackground,
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->
@@ -113,22 +111,22 @@ fun HostSetupScreen(
                 .padding(innerPadding)
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Device Banner
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
+                    .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Row(
                     modifier = Modifier
-                        .padding(16.dp)
+                        .padding(14.dp)
                         .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -138,12 +136,19 @@ fun HostSetupScreen(
                             .background(SecondaryTeal, RoundedCornerShape(5.dp))
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Hosting from: $deviceName",
-                        color = TextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Column {
+                        Text(
+                            text = "Hosting from: $deviceName",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Video will be streamed on your local network",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
 
@@ -152,8 +157,14 @@ fun HostSetupScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    .border(
+                        width = if (selectedUri != null) 1.5.dp else 1.dp,
+                        color = if (selectedUri != null) SecondaryTeal.copy(alpha = 0.4f) else CardBorder,
+                        shape = RoundedCornerShape(16.dp)
+                    ),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selectedUri != null) DarkSurface.copy(alpha = 0.8f) else DarkSurface
+                ),
                 shape = RoundedCornerShape(16.dp),
                 onClick = {
                     try {
@@ -161,7 +172,7 @@ fun HostSetupScreen(
                     } catch (e: Exception) {
                         android.widget.Toast.makeText(
                             context,
-                            "File picker not supported on this device. Hosting is recommended from phone.",
+                            "File picker not supported on this device.",
                             android.widget.Toast.LENGTH_LONG
                         ).show()
                     }
@@ -178,7 +189,7 @@ fun HostSetupScreen(
                         imageVector = Icons.Default.VideoFile,
                         contentDescription = "Pick Video File",
                         tint = if (selectedUri != null) SecondaryTeal else TextSecondary,
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier.size(56.dp)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     if (selectedUri != null) {
@@ -188,13 +199,21 @@ fun HostSetupScreen(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
                             maxLines = 3,
+                            textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 8.dp)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = formatFileSize(fileSize),
+                            color = SecondaryTeal,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Tap to change file",
                             color = TextSecondary,
-                            fontSize = 14.sp
+                            fontSize = 12.sp
                         )
                     } else {
                         Text(
@@ -205,10 +224,29 @@ fun HostSetupScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Supports MP4, MKV, AVI, MOV, WEBM, etc.",
+                            text = "MP4, MKV, AVI, MOV, WEBM, etc.",
                             color = TextSecondary,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    filePicker.launch("video/*")
+                                } catch (e: Exception) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "File picker not supported on this device.",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Browse Files", fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -227,7 +265,8 @@ fun HostSetupScreen(
                         focusedLabelColor = PrimaryNeon,
                         unfocusedLabelColor = TextSecondary
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
             }
 
@@ -262,7 +301,7 @@ fun HostSetupScreen(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(52.dp)
                     .background(buttonBrush, RoundedCornerShape(12.dp))
             ) {
                 Row(
@@ -284,7 +323,7 @@ fun HostSetupScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

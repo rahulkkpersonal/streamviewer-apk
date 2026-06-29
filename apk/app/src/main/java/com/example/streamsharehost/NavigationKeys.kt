@@ -7,5 +7,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object HostSetup : NavKey
 @Serializable data object Sharing : NavKey
 @Serializable data object JoinStream : NavKey
-@Serializable data object Settings : NavKey
+@Serializable data object About : NavKey
 

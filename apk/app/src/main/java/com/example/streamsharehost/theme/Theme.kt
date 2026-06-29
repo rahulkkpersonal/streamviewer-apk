@@ -7,9 +7,14 @@ import androidx.compose.runtime.Composable
 private val DarkColorScheme = darkColorScheme(
     primary = PrimaryNeon,
     onPrimary = TextPrimary,
+    primaryContainer = PrimaryNeonLight,
+    onPrimaryContainer = TextPrimary,
     secondary = SecondaryTeal,
     onSecondary = TextPrimary,
+    secondaryContainer = SecondaryTeal.copy(alpha = 0.15f),
+    onSecondaryContainer = SecondaryTeal,
     tertiary = AccentEmerald,
+    onTertiary = TextPrimary,
     background = DarkBackground,
     onBackground = TextPrimary,
     surface = DarkSurface,
@@ -17,7 +22,9 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = TextSecondary,
     error = ErrorRed,
-    onError = TextPrimary
+    onError = TextPrimary,
+    outline = CardBorder,
+    outlineVariant = CardBorder.copy(alpha = 0.5f)
 )
 
 @Composable

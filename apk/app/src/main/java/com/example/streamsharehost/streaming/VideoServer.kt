@@ -24,12 +24,15 @@ class VideoServer(
     @Volatile private var isRunning = false
     private var activeConnections = 0
     private val connectionLock = Any()
+    private var totalRequestsServed = 0L
 
     fun start() {
         if (isRunning) return
         isRunning = true
         try {
             serverSocket = ServerSocket(port)
+            serverSocket?.reuseAddress = true
+            serverSocket?.soTimeout = 0 // No timeout on accept - run indefinitely
             threadPool.execute {
                 while (isRunning) {
                     try {
@@ -70,11 +73,12 @@ class VideoServer(
         }
         try {
             socket.use { s ->
-                s.soTimeout = 15000
+                s.soTimeout = 30000 // 30s timeout for inactivity (increased for slow connections)
                 try {
-                    s.sendBufferSize = 1024 * 1024     // 1MB kernel send buffer for high-throughput 4K streaming
+                    s.sendBufferSize = 2 * 1024 * 1024     // 2MB kernel send buffer for high-throughput 4K streaming
                     s.receiveBufferSize = 256 * 1024   // 256KB receive buffer for requests
                     s.tcpNoDelay = true                // Disable Nagle's algorithm to prevent micro-stutters
+                    s.keepAlive = true                 // Enable TCP keepalive for long streams
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to optimize socket buffers", e)
                 }
@@ -114,11 +118,14 @@ class VideoServer(
                     }
                 }
 
+                totalRequestsServed++
+
                 when (method) {
                     "GET" -> {
                         when {
                             path == "/ping" -> handlePing(out)
                             path == "/info" -> handleInfo(out)
+                            path == "/status" -> handleStatus(out)
                             path.startsWith("/video") -> handleVideo(out, rangeHeader)
                             else -> handleNotFound(out)
                         }
@@ -127,6 +134,7 @@ class VideoServer(
                         when {
                             path == "/ping" -> handlePingHead(out)
                             path == "/info" -> handleInfoHead(out)
+                            path == "/status" -> handleStatusHead(out)
                             path.startsWith("/video") -> handleVideoHead(out)
                             else -> handleNotFound(out)
                         }
@@ -136,7 +144,6 @@ class VideoServer(
                 }
             }
         } catch (e: SocketException) {
-            // Client disconnected, normal for streaming
             Log.d(TAG, "Client disconnected: ${e.message}")
         } catch (e: Exception) {
             Log.e(TAG, "Error handling client", e)
@@ -177,6 +184,18 @@ class VideoServer(
         } else {
             """{"status":"no_active_stream"}"""
         }
+        sendHeadResponse(out, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8).size.toLong())
+    }
+
+    private fun handleStatus(out: OutputStream) {
+        val info = getStreamInfo()
+        val uptime = if (info != null) System.currentTimeMillis() - info.startedAt else 0L
+        val json = """{"status":"${if (info != null) "streaming" else "idle"}","active_connections":$activeConnections,"total_requests":$totalRequestsServed,"uptime_ms":$uptime}"""
+        sendJsonResponse(out, 200, "OK", json)
+    }
+
+    private fun handleStatusHead(out: OutputStream) {
+        val json = """{"status":"streaming","active_connections":$activeConnections,"total_requests":$totalRequestsServed}"""
         sendHeadResponse(out, 200, "OK", "application/json", json.toByteArray(Charsets.UTF_8).size.toLong())
     }
 

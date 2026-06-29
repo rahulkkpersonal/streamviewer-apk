@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.streamsharehost"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -94,6 +94,5 @@ dependencies {
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.datasource)
 
-  // Google Mobile Ads
-  implementation(libs.play.services.ads)
+  // Google Mobile Ads - REMOVED
 }

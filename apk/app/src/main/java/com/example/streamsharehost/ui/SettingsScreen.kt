@@ -12,9 +12,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.NetworkCheck
-import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,7 +30,6 @@ import com.example.streamsharehost.StreamShareApplication
 import com.example.streamsharehost.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.net.NetworkInterface
 
@@ -52,12 +53,12 @@ fun SettingsScreen(
     var supabaseKey by remember { mutableStateOf(supabaseKeyState.value) }
     var viewerWebsiteUrl by remember { mutableStateOf(viewerWebsiteUrlState.value) }
 
-    // Diagnostics State
     var isCheckingDiagnostics by remember { mutableStateOf(false) }
     var wifiConnected by remember { mutableStateOf<Boolean?>(null) }
     var detectedIp by remember { mutableStateOf("") }
     var dnsResolvable by remember { mutableStateOf<Boolean?>(null) }
     var interfacesList by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     fun runDiagnostics() {
         isCheckingDiagnostics = true
@@ -65,11 +66,10 @@ fun SettingsScreen(
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val activeNetwork = cm.activeNetwork
             val capabilities = cm.getNetworkCapabilities(activeNetwork)
-            
+
             val isWifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
             wifiConnected = isWifi
 
-            // Get local IPs
             val ipList = mutableListOf<String>()
             var primaryIp = "None"
             try {
@@ -82,25 +82,23 @@ fun SettingsScreen(
                         val address = addresses.nextElement()
                         if (address is java.net.Inet4Address) {
                             val ip = address.hostAddress ?: ""
-                            ipList.add("${networkInterface.name}: $ip")
+                            ipList.add("${networkInterface.displayName}: $ip")
                             if (ip.isNotEmpty() && !ip.startsWith("127.")) {
                                 primaryIp = ip
                             }
                         }
                     }
                 }
-            } catch (e: Exception) {
-                // Ignore
+            } catch (_: Exception) {
             }
             detectedIp = primaryIp
             interfacesList = ipList
 
-            // DNS Resolve check
             val resolved = try {
                 val address = InetAddress.getByName("one.one.one.one")
                 val hostIp = address?.hostAddress
                 hostIp != null && hostIp.isNotEmpty()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 false
             }
             dnsResolvable = resolved
@@ -108,9 +106,49 @@ fun SettingsScreen(
         }
     }
 
-    // Run diagnostics initially
     LaunchedEffect(Unit) {
         runDiagnostics()
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = {
+                Text("Reset Settings", color = TextPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "This will reset all settings to defaults. Supabase credentials and device name will be restored to their initial values.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        settingsRepo.saveDeviceName(android.os.Build.MODEL ?: "StreamShare Host")
+                        settingsRepo.saveSupabaseUrl("")
+                        settingsRepo.saveSupabaseKey("")
+                        settingsRepo.saveViewerWebsiteUrl("https://streamviewer-psi.vercel.app/")
+                        deviceName = settingsRepo.getDeviceName()
+                        supabaseUrl = settingsRepo.getSupabaseUrl()
+                        supabaseKey = settingsRepo.getSupabaseKey()
+                        viewerWebsiteUrl = settingsRepo.getViewerWebsiteUrl()
+                        showResetDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorRed)
+                ) {
+                    Text("Reset", color = TextPrimary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(16.dp)
+        )
     }
 
     Scaffold(
@@ -118,7 +156,7 @@ fun SettingsScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        "Settings & Diagnostics",
+                        "Settings",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -147,12 +185,11 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Section 1: Device Settings
-            Text("General Settings", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            SectionHeader("General Settings")
 
             Card(
                 modifier = Modifier
@@ -163,7 +200,7 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(
                         value = deviceName,
@@ -180,7 +217,8 @@ fun SettingsScreen(
                             focusedLabelColor = PrimaryNeon,
                             unfocusedLabelColor = TextSecondary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
 
                     OutlinedTextField(
@@ -199,13 +237,13 @@ fun SettingsScreen(
                             focusedLabelColor = PrimaryNeon,
                             unfocusedLabelColor = TextSecondary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
                 }
             }
 
-            // Section 2: Supabase Credentials
-            Text("Supabase Integration", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            SectionHeader("Supabase Integration")
 
             Card(
                 modifier = Modifier
@@ -216,7 +254,7 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(
                         value = supabaseUrl,
@@ -234,7 +272,8 @@ fun SettingsScreen(
                             focusedLabelColor = PrimaryNeon,
                             unfocusedLabelColor = TextSecondary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
 
                     OutlinedTextField(
@@ -253,13 +292,13 @@ fun SettingsScreen(
                             focusedLabelColor = PrimaryNeon,
                             unfocusedLabelColor = TextSecondary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
                 }
             }
 
-            // Section 3: Network Diagnostics
-            Text("Network Diagnostics", color = PrimaryNeon, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            SectionHeader("Network Diagnostics")
 
             Card(
                 modifier = Modifier
@@ -270,73 +309,53 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Wi-Fi Status", color = TextSecondary, fontSize = 14.sp)
-                        val connected = wifiConnected
-                        if (connected == null) {
-                            Text("Checking...", color = TextSecondary)
-                        } else if (connected) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "OK", tint = AccentEmerald, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Connected", color = AccentEmerald, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Error, contentDescription = "Error", tint = ErrorRed, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Not Wi-Fi", color = ErrorRed, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+                    DiagnosticRow(
+                        label = "Wi-Fi Status",
+                        value = when (wifiConnected) {
+                            null -> "Checking..."
+                            true -> "Connected"
+                            false -> "Not Wi-Fi"
+                        },
+                        valueColor = when (wifiConnected) {
+                            null -> TextSecondary
+                            true -> AccentEmerald
+                            false -> ErrorRed
+                        },
+                        isSuccess = wifiConnected == true
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Detected IP", color = TextSecondary, fontSize = 14.sp)
-                        Text(detectedIp.ifEmpty { "None" }, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                    }
+                    DiagnosticRow(
+                        label = "Detected IP",
+                        value = detectedIp.ifEmpty { "None" },
+                        valueColor = TextPrimary
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Internet Ping", color = TextSecondary, fontSize = 14.sp)
-                        val dns = dnsResolvable
-                        if (dns == null) {
-                            Text("Checking...", color = TextSecondary)
-                        } else if (dns) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "OK", tint = AccentEmerald, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Success", color = AccentEmerald, fontWeight = FontWeight.SemiBold)
-                            }
-                        } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Error, contentDescription = "Error", tint = ErrorRed, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Failed", color = ErrorRed, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+                    DiagnosticRow(
+                        label = "Internet Ping",
+                        value = when (dnsResolvable) {
+                            null -> "Checking..."
+                            true -> "Reachable"
+                            false -> "Failed"
+                        },
+                        valueColor = when (dnsResolvable) {
+                            null -> TextSecondary
+                            true -> AccentEmerald
+                            false -> ErrorRed
+                        },
+                        isSuccess = dnsResolvable == true
+                    )
 
                     if (interfacesList.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Active Interfaces:", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Active Interfaces:", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         interfacesList.forEach { iface ->
-                            Text("- $iface", color = TextPrimary, fontSize = 13.sp)
+                            Text("- $iface", color = TextPrimary, fontSize = 12.sp)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Button(
                         onClick = { runDiagnostics() },
@@ -345,16 +364,123 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.NetworkCheck, contentDescription = "Run")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (isCheckingDiagnostics) "Running..." else "Run Diagnostics")
-                        }
+                        Icon(
+                            imageVector = if (isCheckingDiagnostics) Icons.Default.Refresh else Icons.Default.NetworkCheck,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (isCheckingDiagnostics) "Running..." else "Run Diagnostics",
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            SectionHeader("About")
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, CardBorder, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = null,
+                            tint = PrimaryNeon,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                "StreamShare Host",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                "Version 1.0",
+                                color = TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = CardBorder, thickness = 1.dp)
+
+                    Text(
+                        "Local Wi-Fi video streaming. Host or discover video streams on your network. Supports MP4, MKV, AVI, MOV, and more.",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+
+                    Button(
+                        onClick = { showResetDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = ErrorRed.copy(alpha = 0.15f)),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteForever,
+                            contentDescription = null,
+                            tint = ErrorRed,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reset All Settings", color = ErrorRed, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        color = PrimaryNeon,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        letterSpacing = 0.5.sp
+    )
+}
+
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String,
+    valueColor: Color,
+    isSuccess: Boolean? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = TextSecondary, fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isSuccess != null) {
+                Icon(
+                    imageVector = if (isSuccess) Icons.Default.CheckCircle else Icons.Default.Error,
+                    contentDescription = null,
+                    tint = valueColor,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            Text(value, color = valueColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
     }
 }

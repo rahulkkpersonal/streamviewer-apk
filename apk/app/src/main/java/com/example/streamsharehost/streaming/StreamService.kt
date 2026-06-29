@@ -17,12 +17,15 @@ import androidx.core.app.NotificationCompat
 import com.example.streamsharehost.MainActivity
 import com.example.streamsharehost.StreamShareApplication
 import com.example.streamsharehost.data.StreamInfo
+import com.example.streamsharehost.data.formatUptime
 import com.example.streamsharehost.supabase.SupabaseManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import android.net.nsd.NsdManager
@@ -41,6 +44,7 @@ class StreamService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
+    private var uptimeUpdateJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -50,6 +54,10 @@ class StreamService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_STREAM -> {
+                if (_isRunningState.value) {
+                    Log.w(TAG, "Stream already running, ignoring duplicate start")
+                    return START_NOT_STICKY
+                }
                 val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_URI, Uri::class.java)
                 } else {
@@ -122,9 +130,25 @@ class StreamService : Service() {
 
         // Register stream locally using NSD for local network discovery
         registerNsdService(info.title, info.fileName, port)
+
+        // Start periodic notification updates to show live uptime
+        startUptimeUpdater(info)
+    }
+
+    private fun startUptimeUpdater(info: StreamInfo) {
+        uptimeUpdateJob?.cancel()
+        uptimeUpdateJob = serviceScope.launch {
+            while (isActive) {
+                delay(30_000L) // Update notification every 30 seconds
+                updateNotification(info, _viewerCountState.value)
+            }
+        }
     }
 
     private fun stopStreaming() {
+        uptimeUpdateJob?.cancel()
+        uptimeUpdateJob = null
+
         // Unregister from NSD first to let clients know we're stopping
         unregisterNsdService()
 
@@ -214,7 +238,8 @@ class StreamService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val viewerText = if (viewers == 1) "1 active viewer" else "$viewers active viewers"
+        val viewerText = if (viewers == 1) "1 viewer" else "$viewers viewers"
+        val uptimeText = formatUptime(info.startedAt)
         val stopIntent = Intent(this, StreamService::class.java).apply {
             action = ACTION_STOP_STREAM
         }
@@ -225,10 +250,11 @@ class StreamService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Streaming: ${info.title}")
-            .setContentText("URL: http://${_localIpState.value}:${_serverPortState.value}/video ($viewerText)")
+            .setContentText("$viewerText connected | Uptime: $uptimeText")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
+            .setUsesChronometer(false)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Sharing", stopPendingIntent)
             .build()
     }

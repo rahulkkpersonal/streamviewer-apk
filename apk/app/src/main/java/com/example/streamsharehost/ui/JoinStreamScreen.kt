@@ -1,34 +1,24 @@
 package com.example.streamsharehost.ui
 
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ClosedCaption
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,20 +159,7 @@ fun JoinStreamScreen(
 
     var streamsList by remember { mutableStateOf<List<SupabaseManager.StreamPayload>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    
-    // For joining details dialog
-    var selectedStreamForDialog by remember { mutableStateOf<SupabaseManager.StreamPayload?>(null) }
-    var subtitleUri by remember { mutableStateOf<Uri?>(null) }
-    var subtitleFileName by remember { mutableStateOf("") }
-
-    val subtitlePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            subtitleUri = uri
-            subtitleFileName = getFileName(context, uri)
-        }
-    }
+    var showVlcDialog by remember { mutableStateOf(false) }
 
     fun loadStreams() {
         isLoading = true
@@ -249,9 +226,6 @@ fun JoinStreamScreen(
                 )
             )
         },
-        bottomBar = {
-            AdBanner()
-        },
         containerColor = DarkBackground,
         modifier = modifier.fillMaxSize()
     ) { innerPadding ->
@@ -300,7 +274,15 @@ fun JoinStreamScreen(
                             .weight(1f),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = PrimaryNeon)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = PrimaryNeon)
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "Searching for streams...",
+                                color = TextSecondary,
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 } else {
                     Box(
@@ -311,31 +293,37 @@ fun JoinStreamScreen(
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(32.dp)
                         ) {
                             Text(
-                                text = "No Active Streams Found",
+                                text = "No Active Streams",
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp
+                                fontSize = 20.sp
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Verify that the host has started sharing and",
+                                text = "Make sure the host has started sharing and",
                                 color = TextSecondary,
-                                fontSize = 14.sp
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "both devices are on the same local network.",
+                                text = "both devices are on the same Wi-Fi network.",
                                 color = TextSecondary,
-                                fontSize = 14.sp
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(24.dp))
                             Button(
                                 onClick = { loadStreams() },
-                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Refresh Cloud")
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Refresh", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -359,9 +347,11 @@ fun JoinStreamScreen(
                         }
                         items(filteredLocalStreams) { stream ->
                             StreamCard(stream = stream, isLocal = true) {
-                                selectedStreamForDialog = stream
-                                subtitleUri = null
-                                subtitleFileName = ""
+                                if (PlayerUtils.isVlcInstalled(context)) {
+                                    PlayerUtils.launchExternalPlayer(context, buildStreamUrl(stream), stream.title)
+                                } else {
+                                    showVlcDialog = true
+                                }
                             }
                         }
                     }
@@ -378,9 +368,11 @@ fun JoinStreamScreen(
                         }
                         items(filteredCloudStreams) { stream ->
                             StreamCard(stream = stream, isLocal = false) {
-                                selectedStreamForDialog = stream
-                                subtitleUri = null
-                                subtitleFileName = ""
+                                if (PlayerUtils.isVlcInstalled(context)) {
+                                    PlayerUtils.launchExternalPlayer(context, buildStreamUrl(stream), stream.title)
+                                } else {
+                                    showVlcDialog = true
+                                }
                             }
                         }
                     }
@@ -389,145 +381,34 @@ fun JoinStreamScreen(
         }
     }
 
-    // Detail / Joining configuration dialog
-    selectedStreamForDialog?.let { stream ->
-        val extension = stream.stream_url.substringAfterLast('.', "")
-        val cleanExtension = if (extension.isNotEmpty() && extension.all { it.isLetterOrDigit() } && extension.length <= 4) {
-            ".$extension"
-        } else if (stream.stream_url.contains("/video.mkv")) {
-            ".mkv"
-        } else if (stream.stream_url.contains("/video.mp4")) {
-            ".mp4"
-        } else {
-            ""
-        }
-        val videoUrl = "http://${stream.local_ip}:${stream.port}/video$cleanExtension"
-
+    if (showVlcDialog) {
         AlertDialog(
-            onDismissRequest = { selectedStreamForDialog = null },
+            onDismissRequest = { showVlcDialog = false },
             title = {
-                Text(
-                    text = "Stream Details",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("VLC Player Required", color = TextPrimary, fontWeight = FontWeight.Bold)
             },
             text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(text = "Title: ${stream.title}", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                    Text(text = "Source Device: ${stream.device_name}", color = TextSecondary, fontSize = 14.sp)
-                    Text(text = "Local Endpoint: ${stream.local_ip}:${stream.port}", color = SecondaryTeal, fontSize = 14.sp)
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(DarkSurface, RoundedCornerShape(8.dp))
-                            .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(text = "Stream Link:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = videoUrl,
-                            color = SecondaryTeal,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                val clip = android.content.ClipData.newPlainText("Stream Link", videoUrl)
-                                clipboard.setPrimaryClip(clip)
-                                Toast.makeText(context, "Stream link copied!", Toast.LENGTH_SHORT).show()
-                            },
-                            border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.height(32.dp).align(Alignment.End)
-                        ) {
-                            Text("Copy Link", fontSize = 11.sp)
-                        }
-                    }
-
-                    HorizontalDivider(color = CardBorder, thickness = 1.dp)
-
-                    // Optional subtitle selection
-                    Text(
-                        text = "Add External Subtitle (Optional)",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                try {
-                                    subtitlePicker.launch("*/*")
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "File picker not supported on this device.", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                            border = ButtonDefaults.outlinedButtonBorder.copy(width = 1.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.ClosedCaption, contentDescription = "Subtitles", modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Select File", fontSize = 12.sp)
-                            }
-                        }
-
-                        if (subtitleUri != null) {
-                            Text(
-                                text = subtitleFileName,
-                                color = AccentEmerald,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            Text(
-                                text = "No subtitle selected (.srt/.vtt)",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    "VLC is required to play streams. Please install VLC from the Play Store to continue.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        PlayerUtils.launchExternalPlayer(context, videoUrl, stream.title, subtitleUri?.toString())
-                        selectedStreamForDialog = null
+                        showVlcDialog = false
+                        PlayerUtils.openVlcInstallPage(context)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon)
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryNeon),
+                    shape = RoundedCornerShape(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PlayCircle, contentDescription = "Play", modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Play in VLC", fontSize = 13.sp)
-                    }
+                    Text("Install VLC", color = TextPrimary, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = { selectedStreamForDialog = null },
-                    colors = ButtonDefaults.textButtonColors(contentColor = TextSecondary)
-                ) {
-                    Text("Cancel")
+                TextButton(onClick = { showVlcDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
                 }
             },
             containerColor = DarkSurface,
@@ -536,22 +417,18 @@ fun JoinStreamScreen(
     }
 }
 
-private fun getFileName(context: Context, uri: Uri): String {
-    var name = "subtitle.srt"
-    try {
-        val cursor = context.contentResolver.query(uri, null, null, null, null)
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIndex != -1) {
-                    name = it.getString(nameIndex)
-                }
-            }
-        }
-    } catch (e: Exception) {
-        // Fallback
+private fun buildStreamUrl(stream: SupabaseManager.StreamPayload): String {
+    val extension = stream.stream_url.substringAfterLast('.', "")
+    val cleanExtension = if (extension.isNotEmpty() && extension.all { it.isLetterOrDigit() } && extension.length <= 4) {
+        ".$extension"
+    } else if (stream.stream_url.contains("/video.mkv")) {
+        ".mkv"
+    } else if (stream.stream_url.contains("/video.mp4")) {
+        ".mp4"
+    } else {
+        ""
     }
-    return name
+    return "http://${stream.local_ip}:${stream.port}/video$cleanExtension"
 }
 
 @Composable
@@ -560,16 +437,10 @@ fun StreamCard(
     isLocal: Boolean,
     onClick: () -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused }
-            .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) PrimaryNeon else CardBorder,
-                shape = RoundedCornerShape(16.dp)
-            ),
+            .border(1.dp, if (isLocal) SecondaryTeal.copy(alpha = 0.3f) else CardBorder, RoundedCornerShape(16.dp)),
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         shape = RoundedCornerShape(16.dp),
         onClick = onClick
@@ -580,51 +451,83 @@ fun StreamCard(
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Status indicator
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(
+                        if (isLocal) SecondaryTeal.copy(alpha = 0.15f) else AccentEmerald.copy(alpha = 0.1f),
+                        RoundedCornerShape(10.dp)
+                    )
+                    .border(1.dp, if (isLocal) SecondaryTeal.copy(alpha = 0.3f) else AccentEmerald.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (isLocal) "LAN" else "CLOUD",
+                    color = if (isLocal) SecondaryTeal else AccentEmerald,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = stream.title,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "Host: ${stream.device_name}",
                     color = TextSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
                 Text(
-                    text = "Endpoint: ${stream.local_ip}:${stream.port}",
-                    color = SecondaryTeal,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = "${stream.local_ip}:${stream.port}",
+                    color = TextSecondary,
+                    fontSize = 11.sp
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .background(
-                            if (isLocal) SecondaryTeal.copy(alpha = 0.15f) else AccentEmerald.copy(alpha = 0.1f),
-                            RoundedCornerShape(4.dp)
+                if (!isLocal) {
+                    Box(
+                        modifier = Modifier
+                            .background(AccentEmerald.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${stream.viewer_count} watching",
+                            color = AccentEmerald,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (isLocal) "Direct Connect" else "${stream.viewer_count} watching",
-                        color = if (isLocal) SecondaryTeal else AccentEmerald,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .background(SecondaryTeal.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "Direct",
+                            color = SecondaryTeal,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
